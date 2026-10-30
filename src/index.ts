@@ -10,7 +10,7 @@ import { applyDentalDemo } from "./setup/demo";
 export default definePlugin({
   id: "appointit.vertical-dental",
   name: "Dental clinic",
-  version: "0.2.0",
+  version: "0.2.1",
   engines: { appointit: "^0.2.0" },
   permissions: [],
   register(api) {

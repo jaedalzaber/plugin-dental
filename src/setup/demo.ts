@@ -1,22 +1,22 @@
-// Demo clinic ("Smile Dental Clinic"): a team, rooms and equipment, opening hours, a few bookings and three demo
-// patients (one with a medical history alert, one on recall, one with a draft treatment plan). It runs after the generic
-// demo seed made the business and the plugin's setup pack was applied (development and demo installs only).
+// Demo clinic: a team, rooms and equipment, opening hours, a few bookings and three demo patients (one with a medical
+// history alert, one on recall, one with a draft treatment plan). The owner adds it from the plugin's page (any time, once
+// per business) or the dev seed does; it runs after the setup pack. It only adds: the business keeps its name, logo,
+// locations and opening hours (demo hours only where none are set), and a booking that does not fit is skipped.
 import type { DemoInfo } from "@appointit/plugin-sdk";
 import {
   addDaysLocal,
+  AppError,
   createBooking,
   createCustomer,
   createResource,
   dayOfWeek,
   epochMsToLocal,
-  getTenant,
   listLocations,
   listResourceTypes,
   localToEpochMs,
   publishSchedule,
   sql,
   toIso,
-  updateTenant,
   withTenantTx,
 } from "@appointit/plugin-sdk/server";
 import type { CommandContext } from "@appointit/plugin-sdk/server";
@@ -25,8 +25,6 @@ import { dentalDb } from "../server/db-types";
 import { saveHistory } from "../server/history";
 import { createPlan } from "../server/plans";
 import { applyDentalSetup } from "./apply";
-
-export const DEMO_CLINIC_NAME = "Smile Dental Clinic";
 
 /** [resource type key, name]: the dentists, hygienists and assistants, the operatories and the X-ray machine. */
 const TEAM: readonly [string, string][] = [
@@ -55,8 +53,6 @@ export async function applyDentalDemo(ctx: CommandContext, info: DemoInfo): Prom
   const tenantId = ctx.tenantId;
   const locationId = info.locationId;
 
-  const tenant = await getTenant(tenantId);
-  if (tenant.name !== DEMO_CLINIC_NAME) await updateTenant.run(ctx, { expectedVersion: tenant.version, name: DEMO_CLINIC_NAME });
   const timeZone = (await listLocations(tenantId)).find((location) => location.id === locationId)?.timeZone;
   if (timeZone === undefined) throw new Error("The demo location was not found");
 
@@ -68,18 +64,30 @@ export async function applyDentalDemo(ctx: CommandContext, info: DemoInfo): Prom
     await createResource.run(ctx, { locationId, typeId, name });
   }
 
-  // Opening hours: Mon-Fri 09:00-13:00 and 14:00-17:00, Saturday 09:00-13:00.
+  // Opening hours, unless the location already has its own: Mon-Fri 09:00-13:00 and 14:00-17:00, Saturday 09:00-13:00.
   const morning = { start: "09:00", end: "13:00" };
   const afternoon = { start: "14:00", end: "17:00" };
   const today = epochMsToLocal(Date.now(), timeZone).date;
-  await publishSchedule.run(ctx, {
-    locationId,
-    effectiveFrom: today,
-    rules: [
-      ...([1, 2, 3, 4, 5] as const).map((day) => ({ day, ranges: [morning, afternoon] })),
-      { day: 6 as const, ranges: [morning] },
-    ],
-  });
+  const hasHours = await withTenantTx(tenantId, async (tx) =>
+    (await tx
+      .selectFrom("schedule")
+      .select("id")
+      .where("tenant_id", "=", tenantId)
+      .where("location_id", "=", locationId)
+      .where("resource_id", "is", null)
+      .where("status", "=", "active")
+      .executeTakeFirst()) !== undefined,
+  );
+  if (!hasHours) {
+    await publishSchedule.run(ctx, {
+      locationId,
+      effectiveFrom: today,
+      rules: [
+        ...([1, 2, 3, 4, 5] as const).map((day) => ({ day, ranges: [morning, afternoon] })),
+        { day: 6 as const, ranges: [morning] },
+      ],
+    });
+  }
 
   // The team lets every service be published (the setup before it left them as drafts).
   await applyDentalSetup(ctx);
@@ -94,13 +102,18 @@ export async function applyDentalDemo(ctx: CommandContext, info: DemoInfo): Prom
     const serviceId = serviceIds.get(booking.service);
     if (!serviceId) throw new Error(`Unknown service ${booking.service}`);
     const date = addDaysLocal(monday, booking.day);
-    await createBooking.run(ctx, {
-      locationId,
-      items: [{ serviceId }],
-      start: toIso(localToEpochMs(date, booking.time, timeZone)),
-      customer: { displayName: booking.name, email: booking.email, phone: booking.phone },
-      source: "admin",
-    });
+    try {
+      await createBooking.run(ctx, {
+        locationId,
+        items: [{ serviceId }],
+        start: toIso(localToEpochMs(date, booking.time, timeZone)),
+        customer: { displayName: booking.name, email: booking.email, phone: booking.phone },
+        source: "admin",
+      });
+    } catch (error) {
+      // A business with its own hours and bookings may have no room at that time: that booking is left out.
+      if (!(error instanceof AppError)) throw error;
+    }
   }
 
   // Three demo patients: a medical history with an alert, a patient due for recall, a draft treatment plan.

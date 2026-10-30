@@ -3598,7 +3598,6 @@ function registerRoutes(api) {
 
 // src/setup/demo.ts
 var import_server14 = require("@appointit/plugin-sdk/server");
-var DEMO_CLINIC_NAME = "Smile Dental Clinic";
 var TEAM = [
   ["dentist", "Dr. Ava Patel"],
   ["dentist", "Dr. Ben Ortiz"],
@@ -3621,8 +3620,6 @@ var BOOKINGS = [
 async function applyDentalDemo(ctx, info) {
   const tenantId = ctx.tenantId;
   const locationId = info.locationId;
-  const tenant = await (0, import_server14.getTenant)(tenantId);
-  if (tenant.name !== DEMO_CLINIC_NAME) await import_server14.updateTenant.run(ctx, { expectedVersion: tenant.version, name: DEMO_CLINIC_NAME });
   const timeZone = (await (0, import_server14.listLocations)(tenantId)).find((location) => location.id === locationId)?.timeZone;
   if (timeZone === void 0) throw new Error("The demo location was not found");
   const types = new Map((await (0, import_server14.listResourceTypes)(tenantId)).map((type) => [type.key, type.id]));
@@ -3634,14 +3631,20 @@ async function applyDentalDemo(ctx, info) {
   const morning = { start: "09:00", end: "13:00" };
   const afternoon = { start: "14:00", end: "17:00" };
   const today = (0, import_server14.epochMsToLocal)(Date.now(), timeZone).date;
-  await import_server14.publishSchedule.run(ctx, {
-    locationId,
-    effectiveFrom: today,
-    rules: [
-      ...[1, 2, 3, 4, 5].map((day) => ({ day, ranges: [morning, afternoon] })),
-      { day: 6, ranges: [morning] }
-    ]
-  });
+  const hasHours = await (0, import_server14.withTenantTx)(
+    tenantId,
+    async (tx) => await tx.selectFrom("schedule").select("id").where("tenant_id", "=", tenantId).where("location_id", "=", locationId).where("resource_id", "is", null).where("status", "=", "active").executeTakeFirst() !== void 0
+  );
+  if (!hasHours) {
+    await import_server14.publishSchedule.run(ctx, {
+      locationId,
+      effectiveFrom: today,
+      rules: [
+        ...[1, 2, 3, 4, 5].map((day) => ({ day, ranges: [morning, afternoon] })),
+        { day: 6, ranges: [morning] }
+      ]
+    });
+  }
   await applyDentalSetup(ctx);
   const serviceIds = new Map(
     (await (0, import_server14.withTenantTx)(tenantId, (tx) => tx.selectFrom("service").select(["id", "slug"]).where("tenant_id", "=", tenantId).execute())).map((row) => [row.slug, row.id])
@@ -3652,13 +3655,17 @@ async function applyDentalDemo(ctx, info) {
     const serviceId = serviceIds.get(booking.service);
     if (!serviceId) throw new Error(`Unknown service ${booking.service}`);
     const date = (0, import_server14.addDaysLocal)(monday, booking.day);
-    await import_server14.createBooking.run(ctx, {
-      locationId,
-      items: [{ serviceId }],
-      start: (0, import_server14.toIso)((0, import_server14.localToEpochMs)(date, booking.time, timeZone)),
-      customer: { displayName: booking.name, email: booking.email, phone: booking.phone },
-      source: "admin"
-    });
+    try {
+      await import_server14.createBooking.run(ctx, {
+        locationId,
+        items: [{ serviceId }],
+        start: (0, import_server14.toIso)((0, import_server14.localToEpochMs)(date, booking.time, timeZone)),
+        customer: { displayName: booking.name, email: booking.email, phone: booking.phone },
+        source: "admin"
+      });
+    } catch (error) {
+      if (!(error instanceof import_server14.AppError)) throw error;
+    }
   }
   const patient = async (displayName, email, phone) => (await import_server14.createCustomer.run(ctx, { displayName, email, phone })).id;
   const alertPatient = await patient("Noah Becker", "noah.becker@example.com", "+12025550106");
@@ -3694,7 +3701,7 @@ async function applyDentalDemo(ctx, info) {
 var index_default = (0, import_plugin_sdk12.definePlugin)({
   id: "appointit.vertical-dental",
   name: "Dental clinic",
-  version: "0.2.0",
+  version: "0.2.1",
   engines: { appointit: "^0.2.0" },
   permissions: [],
   register(api) {

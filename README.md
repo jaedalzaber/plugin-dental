@@ -17,6 +17,8 @@ Everything a dental clinic needs on top of the booking platform. It is a package
 
 Install the plugin first (**Settings › Plugins**, then **Browse** or **From Git**). Then pick **Dental clinic** as the business type in the setup wizard, or choose **Use this business type** on the plugin's page. That switches the plugin on for the business and adds the starter pack. Adding it again is safe: what already exists is never changed.
 
+To see how it works, choose **Add demo data** on the plugin's page (once per business). It adds a sample team (dentists, hygienists, assistants), three operatories and an X-ray machine, opening hours (only if none are set), a few bookings next week and three demo patients: one with a medical history alert, one due for recall and one with a treatment plan. It only adds: your business name, logo, locations and opening hours stay as they are. Remove the sample data by hand when you are done.
+
 ## Settings
 
 Under Settings, Plugins:

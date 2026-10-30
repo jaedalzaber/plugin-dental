@@ -2,7 +2,7 @@
   "id": "appointit.vertical-dental",
   "slug": "dental",
   "name": "Dental clinic",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "AppointIt",
   "description": "Everything a dental clinic needs on top of the booking platform: medical history with alerts, insurance, consent forms, the dental chart, procedures, treatment plans, recall, and a starter pack.",
   "engines": {
